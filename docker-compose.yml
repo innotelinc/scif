@@ -43,6 +43,21 @@ services:
       private:
         aliases: [api]
 
+  web:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "${WEB_BIND_ADDRESS:-0.0.0.0}:${WEB_HOST_PORT:-18081}:80"
+    volumes:
+      - ./dist:/usr/share/nginx/html:ro
+      - ./server/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      private:
+        aliases: [web]
+
 volumes:
   scif-data:
 
