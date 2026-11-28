@@ -20,6 +20,21 @@ npm run dev
 
 The API listens on `http://localhost:8080`; the Vite app runs on `http://localhost:5173`. `APP_ORIGINS` in `.env` must include the exact app origin. For iOS, set `VITE_API_BASE_URL` to your public HTTPS API endpoint **before** `npm run build`, then `npx cap sync ios`. Never point a release build at localhost; a physical phone's localhost is the phone itself.
 
+## Deploy in one command
+
+From a fresh clone, `./deploy.sh` (or `npm run deploy`) creates `.env` with fresh
+secrets, installs dependencies, builds the web client against a same-origin
+`/api/v1`, and starts `database`, `api` and the `web` container that serves the
+sign-in form. Pass the public origin so the browser's `Origin` header is accepted:
+
+```sh
+./deploy.sh https://scif.innotel.tech
+```
+
+The script waits for `/healthz` before returning, so a green exit means the login
+page is being served. `docker compose down -v` removes the database volume; the
+web build lives in `dist/`, which is gitignored and rebuilt by the script.
+
 For deployment, place the API behind a maintained TLS reverse proxy, set `NODE_ENV=production`, set `API_BIND_ADDRESS=0.0.0.0` only when the host firewall restricts access to the proxy, restrict `APP_ORIGINS`, protect PostgreSQL with backups and access controls, rotate secrets, and monitor patch/security advisories. Keep `.env` out of Git. `SCIF_JWT_SECRET` signs one-day bearer tokens; resetting it invalidates all sessions. Database backups contain account metadata and ciphertext, not plaintext message bodies.
 
 ## API
