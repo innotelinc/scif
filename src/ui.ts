@@ -1,4 +1,4 @@
-import { addContact, adminUsers, contacts, deleteUser, history, login, logout, me, register, sendMessage, setAdmin, type Account, type Contact, type Message } from './api';
+import { addContact, adminEvents, adminUsers, contacts, deleteUser, history, login, logout, me, register, sendMessage, setAdmin, type Account, type Contact, type Message } from './api';
 import { createIdentity, decryptEnvelope, encryptForBoth, fingerprint, unlockIdentity, type Identity } from './crypto';
 import { dictate } from './security';
 
@@ -19,7 +19,7 @@ export function initializeApp(root: HTMLElement): void {
   const adminPanel = document.createElement('div');
   adminPanel.className = 'admin-overlay hidden';
   adminPanel.id = 'admin-panel';
-  adminPanel.innerHTML = '<div class="admin-card"><header><h2>Accounts</h2><button type="button" class="tiny-action" id="admin-close">Close</button></header><p class="admin-note">Administrators can grant access and delete accounts. Message contents stay encrypted; nobody can read them from here.</p><div class="admin-rows" id="admin-rows"></div></div>';
+  adminPanel.innerHTML = '<div class="admin-card"><header><h2>Accounts</h2><button type="button" class="tiny-action" id="admin-close">Close</button></header><p class="admin-note">Administrators can grant access and delete accounts. Message contents stay encrypted; nobody can read them from here.</p><div class="admin-rows" id="admin-rows"></div><h3 class="admin-subhead">Recent admin activity</h3><div class="admin-events" id="admin-events"></div></div>';
   root.append(adminPanel);
   const notice = (message: string, bad = false) => {
     const node = $('#toast'); node.textContent = message; node.classList.toggle('bad', bad); node.classList.add('visible');
@@ -141,6 +141,17 @@ export function initializeApp(root: HTMLElement): void {
     try { const result = await dictate(); const input = $('#message-input') as HTMLTextAreaElement; input.value = `${input.value}${input.value ? ' ' : ''}${result.transcript}`; }
     catch (error) { notice(error instanceof Error ? error.message : 'Dictation unavailable.', true); }
   });
+  const drawAdminEvents = async () => {
+    const box = $('#admin-events'); box.replaceChildren();
+    const events = await adminEvents();
+    if (!events.length) { const empty = document.createElement('small'); empty.textContent = 'No admin actions recorded yet.'; box.append(empty); return; }
+    for (const event of events) {
+      const line = document.createElement('div'); line.className = 'admin-event';
+      const verb = event.action === 'grant' ? 'granted admin to' : event.action === 'revoke' ? 'revoked admin from' : 'deleted';
+      line.textContent = `${new Date(event.createdAt).toLocaleString()} · @${event.actorUsername} ${verb} @${event.targetUsername}`;
+      box.append(line);
+    }
+  };
   const drawAdmin = async () => {
     const rows = $('#admin-rows'); rows.replaceChildren();
     const users = await adminUsers();
@@ -169,6 +180,7 @@ export function initializeApp(root: HTMLElement): void {
       }
       row.append(copy, actions); rows.append(row);
     }
+    await drawAdminEvents();
   };
   $('#admin-open').addEventListener('click', () => { $('#admin-panel').classList.remove('hidden'); void drawAdmin().catch((error) => notice(error instanceof Error ? error.message : 'Could not load accounts.', true)); });
   $('#admin-close').addEventListener('click', () => $('#admin-panel').classList.add('hidden'));

@@ -104,6 +104,10 @@ function username(value) {
   return typeof value === 'string' ? value.toLowerCase() : '';
 }
 
+async function recordAdminEvent(actor, action, target) {
+  await pool.query('INSERT INTO admin_events(actor_id, actor_username, action, target_username) VALUES($1,$2,$3,$4)', [actor.id, actor.username, action, target]);
+}
+
 async function route(req, res) {
   const origin = req.headers.origin;
   if (origin && appOrigins.includes(origin)) {
@@ -164,12 +168,17 @@ async function route(req, res) {
         FROM users u ORDER BY u.created_at`);
       return json(res, 200, { users: result.rows.map((x) => ({ id: x.id, username: x.username, isAdmin: x.is_admin, createdAt: x.created_at, contacts: Number(x.contact_count), messages: Number(x.message_count) })) });
     }
+    if (req.method === 'GET' && path === '/api/v1/admin/events') {
+      const result = await pool.query('SELECT actor_username, action, target_username, created_at FROM admin_events ORDER BY created_at DESC LIMIT 50');
+      return json(res, 200, { events: result.rows.map((x) => ({ actorUsername: x.actor_username, action: x.action, targetUsername: x.target_username, createdAt: x.created_at })) });
+    }
     const target = /^\/api\/v1\/admin\/users\/([a-z0-9_]{3,24})$/.exec(path);
     const flag = /^\/api\/v1\/admin\/users\/([a-z0-9_]{3,24})\/admin$/.exec(path);
     if (target && req.method === 'DELETE') {
       if (target[1] === user.username) return json(res, 400, { error: 'You cannot delete your own account.' });
       const deleted = await pool.query('DELETE FROM users WHERE username=$1 RETURNING username', [target[1]]);
       if (!deleted.rowCount) return json(res, 404, { error: 'Account not found.' });
+      await recordAdminEvent(user, 'delete', target[1]);
       return json(res, 200, { deleted: deleted.rows[0].username });
     }
     if (flag && req.method === 'POST') {
@@ -178,6 +187,7 @@ async function route(req, res) {
       if (flag[1] === user.username && !body.isAdmin) return json(res, 400, { error: 'You cannot remove your own administrator access.' });
       const updated = await pool.query('UPDATE users SET is_admin=$2 WHERE username=$1 RETURNING username, is_admin', [flag[1], body.isAdmin]);
       if (!updated.rowCount) return json(res, 404, { error: 'Account not found.' });
+      await recordAdminEvent(user, body.isAdmin ? 'grant' : 'revoke', flag[1]);
       return json(res, 200, { user: { username: updated.rows[0].username, isAdmin: updated.rows[0].is_admin } });
     }
     return json(res, 404, { error: 'Not found.' });
@@ -259,7 +269,16 @@ async function start() {
     CHECK(sender_id <> recipient_id)
   );
   CREATE INDEX IF NOT EXISTS messages_pair_created ON messages(sender_id, recipient_id, created_at);
-  ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false;`);
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false;
+  CREATE TABLE IF NOT EXISTS admin_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    actor_username VARCHAR(24) NOT NULL,
+    action VARCHAR(16) NOT NULL,
+    target_username VARCHAR(24) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS admin_events_created ON admin_events(created_at);`);
   server.on('request', (req, res) => {
     route(req, res).catch((error) => {
       if (res.headersSent || res.destroyed) return;

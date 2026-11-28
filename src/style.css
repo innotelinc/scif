@@ -14,3 +14,6 @@
 .admin-copy small { font-size: 0.72rem; opacity: 0.6; }
 .admin-actions { display: flex; gap: 6px; flex-shrink: 0; }
 .tiny-action.danger { color: #ff8f8f; border-color: rgba(255, 143, 143, 0.4); }
+.admin-subhead { margin: 20px 0 8px; font-size: .72rem; letter-spacing: .14em; text-transform: uppercase; opacity: .55; }
+.admin-events { display: flex; flex-direction: column; gap: 4px; max-height: 168px; overflow: auto; }
+.admin-event { font-size: .74rem; line-height: 1.45; opacity: .75; padding: 4px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.05); }

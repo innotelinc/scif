@@ -25,3 +25,12 @@ CREATE TABLE IF NOT EXISTS messages (
   CHECK(sender_id <> recipient_id)
 );
 CREATE INDEX IF NOT EXISTS messages_pair_created ON messages(sender_id, recipient_id, created_at);
+CREATE TABLE IF NOT EXISTS admin_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  actor_username VARCHAR(24) NOT NULL,
+  action VARCHAR(16) NOT NULL CHECK (action IN ('grant','revoke','delete')),
+  target_username VARCHAR(24) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS admin_events_created ON admin_events(created_at);
