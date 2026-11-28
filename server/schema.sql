@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
   public_key TEXT NOT NULL,
   wrapped_private_key JSONB NOT NULL,
   is_admin BOOLEAN NOT NULL DEFAULT false,
+  token_version INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS contacts (
@@ -29,7 +30,7 @@ CREATE TABLE IF NOT EXISTS admin_events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   actor_id UUID REFERENCES users(id) ON DELETE SET NULL,
   actor_username VARCHAR(24) NOT NULL,
-  action VARCHAR(16) NOT NULL CHECK (action IN ('grant','revoke','delete')),
+  action VARCHAR(16) NOT NULL CHECK (action IN ('grant','revoke','delete','create','password')),
   target_username VARCHAR(24) NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );

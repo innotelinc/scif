@@ -66,6 +66,19 @@ async function unlockIdentity(password, wrapped) {
   return subtle.importKey('pkcs8', raw, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
 }
 
+async function rewrapIdentity(currentPassword, nextPassword, wrapped) {
+  const material = await subtle.importKey('raw', encoder.encode(currentPassword), 'PBKDF2', false, ['deriveKey']);
+  const oldKey = await subtle.deriveKey({ name: 'PBKDF2', salt: buffer(unb64(wrapped.salt)), iterations: 310000, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const raw = await subtle.decrypt({ name: 'AES-GCM', iv: buffer(unb64(wrapped.iv)) }, oldKey, buffer(unb64(wrapped.ciphertext)));
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const nextMaterial = await subtle.importKey('raw', encoder.encode(nextPassword), 'PBKDF2', false, ['deriveKey']);
+  const nextKey = await subtle.deriveKey({ name: 'PBKDF2', salt: buffer(salt), iterations: 310000, hash: 'SHA-256' }, nextMaterial, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const ciphertext = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: buffer(iv) }, nextKey, raw));
+  new Uint8Array(raw).fill(0);
+  return { salt: b64(salt), iv: b64(iv), ciphertext: b64(ciphertext) };
+}
+
 async function envelopeFor(text, recipientPublicKey, aad) {
   const ephemeral = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const recipient = await subtle.importKey('raw', buffer(unb64(recipientPublicKey)), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
@@ -146,12 +159,52 @@ async function main() {
   const wire = JSON.stringify(bobHistory.data) + JSON.stringify(aliceHistory.data);
   check(!wire.includes(plaintext) && !wire.includes('quokka'), 'service responses contain no plaintext');
 
+  // A passphrase change must re-wrap the same identity (messages stay readable)
+  // and must invalidate every token minted under the old passphrase.
+  const rotatedPassword = `${alice.password}-rotated`;
+  const rewrapped = await rewrapIdentity(alice.password, rotatedPassword, alice.wrappedPrivateKey);
+  const changed = await call('/account/password', { method: 'POST', token: alice.token, body: { currentPassword: alice.password, newPassword: rotatedPassword, wrappedPrivateKey: rewrapped } });
+  check(changed.status === 200 && changed.data.token, 'passphrase change returns a fresh token', `HTTP ${changed.status}`);
+  const staleSession = await call('/me', { token: alice.token });
+  check(staleSession.status === 401, 'the old session is signed out after a passphrase change', `HTTP ${staleSession.status}`);
+  const oldSignIn = await call('/login', { method: 'POST', body: { username: alice.username, password: alice.password } });
+  check(oldSignIn.status === 401, 'the old passphrase stops working', `HTTP ${oldSignIn.status}`);
+  const rotatedSignIn = await call('/login', { method: 'POST', body: { username: alice.username, password: rotatedPassword } });
+  check(rotatedSignIn.status === 200, 'the new passphrase signs in', `HTTP ${rotatedSignIn.status}`);
+  const rotatedKey = await unlockIdentity(rotatedPassword, rotatedSignIn.data.user.wrappedPrivateKey);
+  const reread = await call(`/messages/${bob.username}`, { token: rotatedSignIn.data.token });
+  const rereadText = await decryptEnvelope(reread.data.messages.at(-1).envelope, rotatedKey, aad);
+  check(rereadText === plaintext, 'messages stay readable after the passphrase change');
+  alice.token = rotatedSignIn.data.token;
+
   console.log(`\n${failures ? `${failures} check(s) failed` : 'all checks passed'}`);
 
   if (process.env.SCIF_ADMIN_USER && process.env.SCIF_ADMIN_PASSWORD) {
     const admin = await call('/login', { method: 'POST', body: { username: process.env.SCIF_ADMIN_USER, password: process.env.SCIF_ADMIN_PASSWORD } });
     if (admin.status === 200 && admin.data.user.isAdmin) {
-      for (const who of [bob, alice]) {
+      const guest = { username: `e2e_${suffix}g`, password: `E2e-Guest-${suffix}-pass` };
+      const guestIdentity = await createIdentity(guest.password);
+      const denial = await call('/admin/users', { method: 'POST', token: bob.token, body: { username: `e2e_${suffix}n`, password: guest.password, publicKey: guestIdentity.publicKey, wrappedPrivateKey: guestIdentity.wrappedPrivateKey } });
+      check(denial.status === 403, 'a normal account cannot create accounts', `HTTP ${denial.status}`);
+
+      const created = await call('/admin/users', { method: 'POST', token: admin.data.token, body: { username: guest.username, password: guest.password, publicKey: guestIdentity.publicKey, wrappedPrivateKey: guestIdentity.wrappedPrivateKey } });
+      check(created.status === 201, 'admin creates an account', `HTTP ${created.status}`);
+      const guestSignIn = await call('/login', { method: 'POST', body: { username: guest.username, password: guest.password } });
+      check(guestSignIn.status === 200, 'the new account signs in with its temporary passphrase', `HTTP ${guestSignIn.status}`);
+      let guestUnlocked = false;
+      try { await unlockIdentity(guest.password, guestSignIn.data.user.wrappedPrivateKey); guestUnlocked = true; } catch { guestUnlocked = false; }
+      check(guestUnlocked, 'the new account can unlock its identity');
+
+      const resetPassword = `${guest.password}-reset`;
+      const resetIdentity = await createIdentity(resetPassword);
+      const reset = await call(`/admin/users/${guest.username}/password`, { method: 'POST', token: admin.data.token, body: { password: resetPassword, publicKey: resetIdentity.publicKey, wrappedPrivateKey: resetIdentity.wrappedPrivateKey } });
+      check(reset.status === 200, 'admin resets a passphrase', `HTTP ${reset.status}`);
+      const staleGuest = await call('/me', { token: guestSignIn.data.token });
+      check(staleGuest.status === 401, 'a passphrase reset signs the account out everywhere', `HTTP ${staleGuest.status}`);
+      const guestNewSignIn = await call('/login', { method: 'POST', body: { username: guest.username, password: resetPassword } });
+      check(guestNewSignIn.status === 200, 'the reset passphrase signs in', `HTTP ${guestNewSignIn.status}`);
+
+      for (const who of [guest, bob, alice]) {
         const removed = await call(`/admin/users/${who.username}`, { method: 'DELETE', token: admin.data.token });
         check(removed.status === 200, `admin deletes ${who.username}`, `HTTP ${removed.status}`);
       }

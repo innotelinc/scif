@@ -76,7 +76,7 @@ function validateWrapped(value) {
 function issueToken(user) {
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-  const payload = Buffer.from(JSON.stringify({ sub: user.id, username: user.username, iat: now, exp: now + 86400 })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ sub: user.id, username: user.username, tv: Number(user.token_version || 0), iat: now, exp: now + 86400 })).toString('base64url');
   const input = `${header}.${payload}`;
   const signature = crypto.createHmac('sha256', jwtSecret).update(input).digest('base64url');
   return `${input}.${signature}`;
@@ -96,12 +96,23 @@ async function authenticate(req) {
     supplied = Buffer.from(parts[2], 'base64url');
   } catch { return null; }
   if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected) || !claims.sub || claims.exp < Date.now() / 1000) return null;
-  const result = await pool.query('SELECT id, username, public_key, is_admin FROM users WHERE id = $1', [claims.sub]);
-  return result.rows[0] || null;
+  const result = await pool.query('SELECT id, username, public_key, is_admin, token_version FROM users WHERE id = $1', [claims.sub]);
+  const user = result.rows[0];
+  if (!user || Number(claims.tv ?? 0) !== Number(user.token_version)) return null;
+  return user;
 }
 
 function username(value) {
   return typeof value === 'string' ? value.toLowerCase() : '';
+}
+
+function derive(password, salt) {
+  return new Promise((resolve, reject) => crypto.scrypt(password, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (err, key) => err ? reject(err) : resolve(key)));
+}
+
+async function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  return { salt, passwordHash: await derive(password, salt) };
 }
 
 async function recordAdminEvent(actor, action, target) {
@@ -128,8 +139,7 @@ async function route(req, res) {
     if (!USERNAME.test(name) || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 1024 || !validB64(body.publicKey, 65, 1024) || !validateWrapped(body.wrappedPrivateKey)) {
       return json(res, 400, { error: 'Use a 3–24 character username, a 12+ character passphrase, and a valid encrypted key bundle.' });
     }
-    const salt = crypto.randomBytes(16);
-    const passwordHash = await new Promise((resolve, reject) => crypto.scrypt(body.password, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (err, key) => err ? reject(err) : resolve(key)));
+    const { salt, passwordHash } = await hashPassword(body.password);
     let result;
     try {
       result = await pool.query('INSERT INTO users (username, password_salt, password_hash, public_key, wrapped_private_key) VALUES ($1,$2,$3,$4,$5) RETURNING id, username, public_key, wrapped_private_key', [name, salt, passwordHash, body.publicKey, body.wrappedPrivateKey]);
@@ -145,11 +155,11 @@ async function route(req, res) {
     const body = await readBody(req);
     const name = username(body.username);
     if (!USERNAME.test(name) || typeof body.password !== 'string' || body.password.length > 1024) return json(res, 400, { error: 'Invalid credentials.' });
-    const result = await pool.query('SELECT id, username, password_salt, password_hash, public_key, wrapped_private_key, is_admin FROM users WHERE username=$1', [name]);
+    const result = await pool.query('SELECT id, username, password_salt, password_hash, public_key, wrapped_private_key, is_admin, token_version FROM users WHERE username=$1', [name]);
     const user = result.rows[0];
     const salt = user?.password_salt || Buffer.alloc(16);
     const expected = user?.password_hash || Buffer.alloc(64);
-    const actual = await new Promise((resolve, reject) => crypto.scrypt(body.password, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (err, key) => err ? reject(err) : resolve(key)));
+    const actual = await derive(body.password, salt);
     if (!crypto.timingSafeEqual(actual, expected) || !user) return json(res, 401, { error: 'Invalid username or passphrase.' });
     return json(res, 200, { token: issueToken(user), user: { id: user.id, username: user.username, publicKey: user.public_key, wrappedPrivateKey: user.wrapped_private_key, isAdmin: Boolean(user.is_admin) } });
   }
@@ -158,6 +168,20 @@ async function route(req, res) {
   if (!user) return json(res, 401, { error: 'Sign in required.' });
 
   if (req.method === 'GET' && path === '/api/v1/me') return json(res, 200, { id: user.id, username: user.username, publicKey: user.public_key, isAdmin: Boolean(user.is_admin) });
+
+  if (req.method === 'POST' && path === '/api/v1/account/password') {
+    const body = await readBody(req);
+    if (typeof body.currentPassword !== 'string' || typeof body.newPassword !== 'string' || body.newPassword.length < 12 || body.newPassword.length > 1024 || !validateWrapped(body.wrappedPrivateKey)) {
+      return json(res, 400, { error: 'Enter your current passphrase and choose a new one of at least 12 characters.' });
+    }
+    const stored = (await pool.query('SELECT password_salt, password_hash FROM users WHERE id=$1', [user.id])).rows[0];
+    const actual = await derive(body.currentPassword, stored.password_salt);
+    if (!crypto.timingSafeEqual(actual, stored.password_hash)) return json(res, 401, { error: 'Current passphrase is incorrect.' });
+    const { salt, passwordHash } = await hashPassword(body.newPassword);
+    const updated = await pool.query('UPDATE users SET password_salt=$2, password_hash=$3, wrapped_private_key=$4, token_version=token_version+1 WHERE id=$1 RETURNING id, username, public_key, wrapped_private_key, is_admin, token_version', [user.id, salt, passwordHash, body.wrappedPrivateKey]);
+    const next = updated.rows[0];
+    return json(res, 200, { token: issueToken(next), user: { id: next.id, username: next.username, publicKey: next.public_key, wrappedPrivateKey: next.wrapped_private_key, isAdmin: Boolean(next.is_admin) } });
+  }
 
   if (path === '/api/v1/admin' || path.startsWith('/api/v1/admin/')) {
     if (!user.is_admin) return json(res, 403, { error: 'Administrator access required.' });
@@ -172,8 +196,38 @@ async function route(req, res) {
       const result = await pool.query('SELECT actor_username, action, target_username, created_at FROM admin_events ORDER BY created_at DESC LIMIT 50');
       return json(res, 200, { events: result.rows.map((x) => ({ actorUsername: x.actor_username, action: x.action, targetUsername: x.target_username, createdAt: x.created_at })) });
     }
+    if (req.method === 'POST' && path === '/api/v1/admin/users') {
+      const body = await readBody(req);
+      const name = username(body.username);
+      if (!USERNAME.test(name) || typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 1024 || !validB64(body.publicKey, 65, 1024) || !validateWrapped(body.wrappedPrivateKey)) {
+        return json(res, 400, { error: 'Use a 3–24 character username, a 12+ character temporary passphrase, and a valid encrypted key bundle.' });
+      }
+      const { salt, passwordHash } = await hashPassword(body.password);
+      let created;
+      try {
+        created = await pool.query('INSERT INTO users(username, password_salt, password_hash, public_key, wrapped_private_key) VALUES($1,$2,$3,$4,$5) RETURNING id, username, is_admin, created_at', [name, salt, passwordHash, body.publicKey, body.wrappedPrivateKey]);
+      } catch (error) {
+        if (error.code === '23505') return json(res, 409, { error: 'Username is unavailable.' });
+        throw error;
+      }
+      const row = created.rows[0];
+      await recordAdminEvent(user, 'create', name);
+      return json(res, 201, { user: { id: row.id, username: row.username, isAdmin: Boolean(row.is_admin), createdAt: row.created_at, contacts: 0, messages: 0 } });
+    }
     const target = /^\/api\/v1\/admin\/users\/([a-z0-9_]{3,24})$/.exec(path);
     const flag = /^\/api\/v1\/admin\/users\/([a-z0-9_]{3,24})\/admin$/.exec(path);
+    const passwordReset = /^\/api\/v1\/admin\/users\/([a-z0-9_]{3,24})\/password$/.exec(path);
+    if (passwordReset && req.method === 'POST') {
+      const body = await readBody(req);
+      if (typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 1024 || !validB64(body.publicKey, 65, 1024) || !validateWrapped(body.wrappedPrivateKey)) {
+        return json(res, 400, { error: 'Provide a 12+ character passphrase and the new encrypted identity bundle.' });
+      }
+      const { salt, passwordHash } = await hashPassword(body.password);
+      const updated = await pool.query('UPDATE users SET password_salt=$2, password_hash=$3, public_key=$4, wrapped_private_key=$5, token_version=token_version+1 WHERE username=$1 RETURNING username', [passwordReset[1], salt, passwordHash, body.publicKey, body.wrappedPrivateKey]);
+      if (!updated.rowCount) return json(res, 404, { error: 'Account not found.' });
+      await recordAdminEvent(user, 'password', passwordReset[1]);
+      return json(res, 200, { user: { username: updated.rows[0].username } });
+    }
     if (target && req.method === 'DELETE') {
       if (target[1] === user.username) return json(res, 400, { error: 'You cannot delete your own account.' });
       const deleted = await pool.query('DELETE FROM users WHERE username=$1 RETURNING username', [target[1]]);
@@ -270,6 +324,7 @@ async function start() {
   );
   CREATE INDEX IF NOT EXISTS messages_pair_created ON messages(sender_id, recipient_id, created_at);
   ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
   CREATE TABLE IF NOT EXISTS admin_events (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     actor_id UUID REFERENCES users(id) ON DELETE SET NULL,

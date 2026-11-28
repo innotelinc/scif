@@ -36,6 +36,20 @@ export async function createIdentity(password: string): Promise<{ identity: Iden
   };
 }
 
+export async function rewrapIdentity(currentPassword: string, nextPassword: string, wrapped: WrappedPrivateKey): Promise<WrappedPrivateKey> {
+  const subtle = requireCrypto();
+  const previous = await wrappingKey(currentPassword, b64ToBytes(wrapped.salt));
+  let raw: ArrayBuffer;
+  try { raw = await subtle.decrypt({ name: 'AES-GCM', iv: asBuffer(b64ToBytes(wrapped.iv)) }, previous, asBuffer(b64ToBytes(wrapped.ciphertext))); }
+  catch { throw new Error('Current passphrase is incorrect.'); }
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await wrappingKey(nextPassword, salt);
+  const ciphertext = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: asBuffer(iv) }, key, raw));
+  new Uint8Array(raw).fill(0);
+  return { salt: bytesToB64(salt), iv: bytesToB64(iv), ciphertext: bytesToB64(ciphertext) };
+}
+
 export async function unlockIdentity(password: string, publicKey: string, wrapped: WrappedPrivateKey): Promise<Identity> {
   const subtle = requireCrypto();
   const key = await wrappingKey(password, b64ToBytes(wrapped.salt));
