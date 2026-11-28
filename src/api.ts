@@ -1,7 +1,8 @@
 import type { Envelope, WrappedPrivateKey } from './crypto';
 
 const base = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api/v1').replace(/\/$/, '');
-export type Account = { id: string; username: string; publicKey: string; wrappedPrivateKey: WrappedPrivateKey };
+export type Account = { id: string; username: string; publicKey: string; wrappedPrivateKey: WrappedPrivateKey; isAdmin?: boolean };
+export type AdminUser = { id: string; username: string; isAdmin: boolean; createdAt: string; contacts: number; messages: number };
 export type Contact = { id: string; username: string; publicKey: string; addedAt?: string };
 export type Message = { id: string; senderId: string; recipientId: string; envelope: Envelope; createdAt: string };
 let token: string | null = null;
@@ -31,7 +32,12 @@ export async function login(username: string, password: string): Promise<Account
 }
 
 export function logout(): void { token = null; }
-export async function me(): Promise<{ id: string; username: string; publicKey: string }> { return request('/me'); }
+export async function me(): Promise<{ id: string; username: string; publicKey: string; isAdmin: boolean }> { return request('/me'); }
+export async function adminUsers(): Promise<AdminUser[]> { return (await request<{ users: AdminUser[] }>('/admin/users')).users; }
+export async function setAdmin(username: string, isAdmin: boolean): Promise<{ username: string; isAdmin: boolean }> {
+  return (await request<{ user: { username: string; isAdmin: boolean } }>(`/admin/users/${encodeURIComponent(username)}/admin`, { method: 'POST', body: JSON.stringify({ isAdmin }) })).user;
+}
+export async function deleteUser(username: string): Promise<void> { await request(`/admin/users/${encodeURIComponent(username)}`, { method: 'DELETE' }); }
 export async function contacts(): Promise<Contact[]> { return (await request<{ contacts: Contact[] }>('/contacts')).contacts; }
 export async function addContact(username: string): Promise<Contact> { return (await request<{ contact: Contact }>('/contacts', { method: 'POST', body: JSON.stringify({ username }) })).contact; }
 export async function history(username: string): Promise<{ peer: Contact; messages: Message[] }> { return request(`/messages/${encodeURIComponent(username)}`); }

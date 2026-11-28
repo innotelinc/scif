@@ -1,4 +1,4 @@
-import { addContact, contacts, history, login, logout, me, register, sendMessage, type Account, type Contact, type Message } from './api';
+import { addContact, adminUsers, contacts, deleteUser, history, login, logout, me, register, sendMessage, setAdmin, type Account, type Contact, type Message } from './api';
 import { createIdentity, decryptEnvelope, encryptForBoth, fingerprint, unlockIdentity, type Identity } from './crypto';
 import { dictate } from './security';
 
@@ -8,7 +8,7 @@ const sendIcon = '<svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4 20-7ZM22 
 export function initializeApp(root: HTMLElement): void {
   root.innerHTML = `
     <main class="auth-page" id="auth-page"><form class="auth-card" id="auth-form"><div class="brand"><img src="/scif-mobile-mark.svg" alt=""><b>SCIF <small>MOBILE</small></b></div><span class="eyebrow">PRIVATE DIRECT MESSAGING</span><h1 id="auth-title">Sign in</h1><p class="muted">Messages are encrypted on your device before they reach the service. Your account passphrase cannot be reset by SCIF.</p><label>Username<input id="auth-username" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" required placeholder="your_username"></label><label>Account passphrase<input id="auth-password" type="password" autocomplete="current-password" minlength="12" maxlength="1024" required placeholder="At least 12 characters"></label><div class="auth-error" id="auth-error" role="alert"></div><button class="primary-action" id="auth-submit" type="submit">Sign in</button><button class="text-action" id="auth-switch" type="button">Create a new account</button><p class="warning-note">Lost passphrase means lost messages. Keep a secure offline backup; there is no password reset.</p></form></main>
-    <main class="app-shell hidden" id="app-shell"><aside class="sidebar"><div class="brand"><img class="brand-logo" src="/scif-mobile-mark.svg" alt=""><b>SCIF <small>MOBILE</small></b></div><div class="profile"><div class="profile-avatar" id="user-initials">?</div><div class="profile-text"><strong id="user-name">Loading</strong><small>Encrypted account</small></div></div><div class="section-label">DIRECT CONTACTS <button class="tiny-action" id="add-contact-open" title="Add contact">＋</button></div><form class="add-contact hidden" id="add-contact-form"><input id="new-contact" placeholder="username" maxlength="24" autocomplete="off"><button type="submit">Add</button></form><div class="contact-list" id="contact-list"></div><div class="sidebar-bottom"><div class="sidebar-security">${icon}<span>Message bodies are<br><b>encrypted on device</b></span></div><button class="settings-button" id="logout">Sign out</button></div></aside><section class="main-area"><header class="topbar"><div class="top-heading"><span class="eyebrow">SCIF MOBILE · DIRECT MESSAGE</span><h1 id="conversation-title">Choose a contact</h1></div><div class="top-actions"><span class="connection" id="connection">Checking service…</span></div></header><div class="notice" id="notice">SCIF encrypts message content in your app. Usernames, timing, and message sizes remain visible to the service.</div><div class="verification hidden" id="verification"></div><div class="message-feed" id="message-feed"><div class="empty-state"><div>${icon}</div><h2>No demo messages</h2><p>Add a SCIF username and open that conversation. New accounts can only message other registered accounts.</p></div></div><form class="composer" id="composer"><div class="composer-meta"><span id="composer-peer">Select a contact to message</span><button type="button" id="dictate">Voice dictation</button><span>Encrypted before send</span></div><textarea id="message-input" maxlength="4000" rows="2" placeholder="Write a message…" disabled></textarea><div class="composer-bottom"><small>Never send emergency or classified information. This service has not had an independent security audit.</small><button class="send-btn" type="submit" disabled id="send-button">${sendIcon}<span>Send</span></button></div></form><footer class="app-footer"><span>${icon} SCIF MOBILE</span><span>CALLS, SMS/MMS, EMAIL, BLUETOOTH AND PUSH CALLING ARE NOT IMPLEMENTED</span></footer></section></main><div class="toast" id="toast" role="status"></div>
+    <main class="app-shell hidden" id="app-shell"><aside class="sidebar"><div class="brand"><img class="brand-logo" src="/scif-mobile-mark.svg" alt=""><b>SCIF <small>MOBILE</small></b></div><div class="profile"><div class="profile-avatar" id="user-initials">?</div><div class="profile-text"><strong id="user-name">Loading</strong><small>Encrypted account</small></div></div><div class="section-label">DIRECT CONTACTS <button class="tiny-action" id="add-contact-open" title="Add contact">＋</button></div><form class="add-contact hidden" id="add-contact-form"><input id="new-contact" placeholder="username" maxlength="24" autocomplete="off"><button type="submit">Add</button></form><div class="contact-list" id="contact-list"></div><div class="sidebar-bottom"><div class="sidebar-security">${icon}<span>Message bodies are<br><b>encrypted on device</b></span></div><button class="settings-button hidden" id="admin-open">Admin</button><button class="settings-button" id="logout">Sign out</button></div></aside><section class="main-area"><header class="topbar"><div class="top-heading"><span class="eyebrow">SCIF MOBILE · DIRECT MESSAGE</span><h1 id="conversation-title">Choose a contact</h1></div><div class="top-actions"><span class="connection" id="connection">Checking service…</span></div></header><div class="notice" id="notice">SCIF encrypts message content in your app. Usernames, timing, and message sizes remain visible to the service.</div><div class="verification hidden" id="verification"></div><div class="message-feed" id="message-feed"><div class="empty-state"><div>${icon}</div><h2>No demo messages</h2><p>Add a SCIF username and open that conversation. New accounts can only message other registered accounts.</p></div></div><form class="composer" id="composer"><div class="composer-meta"><span id="composer-peer">Select a contact to message</span><button type="button" id="dictate">Voice dictation</button><span>Encrypted before send</span></div><textarea id="message-input" maxlength="4000" rows="2" placeholder="Write a message…" disabled></textarea><div class="composer-bottom"><small>Never send emergency or classified information. This service has not had an independent security audit.</small><button class="send-btn" type="submit" disabled id="send-button">${sendIcon}<span>Send</span></button></div></form><footer class="app-footer"><span>${icon} SCIF MOBILE</span><span>CALLS, SMS/MMS, EMAIL, BLUETOOTH AND PUSH CALLING ARE NOT IMPLEMENTED</span></footer></section></main><div class="toast" id="toast" role="status"></div>
   `;
   let mode: 'login' | 'register' = 'login';
   let account: Account | null = null;
@@ -16,6 +16,11 @@ export function initializeApp(root: HTMLElement): void {
   let selected: Contact | null = null;
   let pollTimer = 0;
   const $ = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
+  const adminPanel = document.createElement('div');
+  adminPanel.className = 'admin-overlay hidden';
+  adminPanel.id = 'admin-panel';
+  adminPanel.innerHTML = '<div class="admin-card"><header><h2>Accounts</h2><button type="button" class="tiny-action" id="admin-close">Close</button></header><p class="admin-note">Administrators can grant access and delete accounts. Message contents stay encrypted; nobody can read them from here.</p><div class="admin-rows" id="admin-rows"></div></div>';
+  root.append(adminPanel);
   const notice = (message: string, bad = false) => {
     const node = $('#toast'); node.textContent = message; node.classList.toggle('bad', bad); node.classList.add('visible');
     window.setTimeout(() => node.classList.remove('visible'), 5000);
@@ -107,6 +112,7 @@ export function initializeApp(root: HTMLElement): void {
       ($('#auth-password') as HTMLInputElement).minLength = 1;
       $('#auth-page').classList.add('hidden'); $('#app-shell').classList.remove('hidden');
       $('#user-name').textContent = `@${user.username}`; $('#user-initials').textContent = user.username.slice(0, 2).toUpperCase();
+      $('#admin-open').classList.toggle('hidden', !user.isAdmin);
       setAuthError(''); await drawContacts(); await describeService();
     } catch (error) { identity = null; setAuthError(error instanceof Error ? error.message : 'Account request failed.'); }
     finally { submit.disabled = false; }
@@ -135,6 +141,37 @@ export function initializeApp(root: HTMLElement): void {
     try { const result = await dictate(); const input = $('#message-input') as HTMLTextAreaElement; input.value = `${input.value}${input.value ? ' ' : ''}${result.transcript}`; }
     catch (error) { notice(error instanceof Error ? error.message : 'Dictation unavailable.', true); }
   });
-  $('#logout').addEventListener('click', () => { window.clearInterval(pollTimer); logout(); account = null; identity = null; selected = null; $('#app-shell').classList.add('hidden'); $('#auth-page').classList.remove('hidden'); });
+  const drawAdmin = async () => {
+    const rows = $('#admin-rows'); rows.replaceChildren();
+    const users = await adminUsers();
+    for (const entry of users) {
+      const row = document.createElement('div'); row.className = 'admin-row';
+      const copy = document.createElement('div'); copy.className = 'admin-copy';
+      const name = document.createElement('strong'); name.textContent = `@${entry.username}${entry.isAdmin ? ' · admin' : ''}`;
+      const meta = document.createElement('small');
+      meta.textContent = `${entry.contacts} contacts · ${entry.messages} messages · joined ${new Date(entry.createdAt).toLocaleDateString()}`;
+      copy.append(name, meta);
+      const actions = document.createElement('div'); actions.className = 'admin-actions';
+      if (entry.username !== account?.username) {
+        const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'tiny-action';
+        toggle.textContent = entry.isAdmin ? 'Revoke admin' : 'Make admin';
+        toggle.addEventListener('click', async () => {
+          try { await setAdmin(entry.username, !entry.isAdmin); await drawAdmin(); notice(`@${entry.username} ${entry.isAdmin ? 'is no longer' : 'is now'} an administrator.`); }
+          catch (error) { notice(error instanceof Error ? error.message : 'Could not update account.', true); }
+        });
+        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'tiny-action danger'; remove.textContent = 'Delete';
+        remove.addEventListener('click', async () => {
+          if (!window.confirm(`Delete @${entry.username}? Their contacts and messages are removed and cannot be recovered.`)) return;
+          try { await deleteUser(entry.username); await drawAdmin(); notice(`Deleted @${entry.username}.`); }
+          catch (error) { notice(error instanceof Error ? error.message : 'Could not delete account.', true); }
+        });
+        actions.append(toggle, remove);
+      }
+      row.append(copy, actions); rows.append(row);
+    }
+  };
+  $('#admin-open').addEventListener('click', () => { $('#admin-panel').classList.remove('hidden'); void drawAdmin().catch((error) => notice(error instanceof Error ? error.message : 'Could not load accounts.', true)); });
+  $('#admin-close').addEventListener('click', () => $('#admin-panel').classList.add('hidden'));
+  $('#logout').addEventListener('click', () => { window.clearInterval(pollTimer); logout(); account = null; identity = null; selected = null; $('#admin-panel').classList.add('hidden'); $('#admin-open').classList.add('hidden'); $('#app-shell').classList.add('hidden'); $('#auth-page').classList.remove('hidden'); });
   void describeService();
 }

@@ -96,7 +96,7 @@ async function authenticate(req) {
     supplied = Buffer.from(parts[2], 'base64url');
   } catch { return null; }
   if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected) || !claims.sub || claims.exp < Date.now() / 1000) return null;
-  const result = await pool.query('SELECT id, username, public_key FROM users WHERE id = $1', [claims.sub]);
+  const result = await pool.query('SELECT id, username, public_key, is_admin FROM users WHERE id = $1', [claims.sub]);
   return result.rows[0] || null;
 }
 
@@ -134,26 +134,54 @@ async function route(req, res) {
       throw error;
     }
     const user = result.rows[0];
-    return json(res, 201, { token: issueToken(user), user: { id: user.id, username: user.username, publicKey: user.public_key, wrappedPrivateKey: user.wrapped_private_key } });
+    return json(res, 201, { token: issueToken(user), user: { id: user.id, username: user.username, publicKey: user.public_key, wrappedPrivateKey: user.wrapped_private_key, isAdmin: false } });
   }
 
   if (req.method === 'POST' && path === '/api/v1/login') {
     const body = await readBody(req);
     const name = username(body.username);
     if (!USERNAME.test(name) || typeof body.password !== 'string' || body.password.length > 1024) return json(res, 400, { error: 'Invalid credentials.' });
-    const result = await pool.query('SELECT id, username, password_salt, password_hash, public_key, wrapped_private_key FROM users WHERE username=$1', [name]);
+    const result = await pool.query('SELECT id, username, password_salt, password_hash, public_key, wrapped_private_key, is_admin FROM users WHERE username=$1', [name]);
     const user = result.rows[0];
     const salt = user?.password_salt || Buffer.alloc(16);
     const expected = user?.password_hash || Buffer.alloc(64);
     const actual = await new Promise((resolve, reject) => crypto.scrypt(body.password, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (err, key) => err ? reject(err) : resolve(key)));
     if (!crypto.timingSafeEqual(actual, expected) || !user) return json(res, 401, { error: 'Invalid username or passphrase.' });
-    return json(res, 200, { token: issueToken(user), user: { id: user.id, username: user.username, publicKey: user.public_key, wrappedPrivateKey: user.wrapped_private_key } });
+    return json(res, 200, { token: issueToken(user), user: { id: user.id, username: user.username, publicKey: user.public_key, wrappedPrivateKey: user.wrapped_private_key, isAdmin: Boolean(user.is_admin) } });
   }
 
   const user = await authenticate(req);
   if (!user) return json(res, 401, { error: 'Sign in required.' });
 
-  if (req.method === 'GET' && path === '/api/v1/me') return json(res, 200, { id: user.id, username: user.username, publicKey: user.public_key });
+  if (req.method === 'GET' && path === '/api/v1/me') return json(res, 200, { id: user.id, username: user.username, publicKey: user.public_key, isAdmin: Boolean(user.is_admin) });
+
+  if (path === '/api/v1/admin' || path.startsWith('/api/v1/admin/')) {
+    if (!user.is_admin) return json(res, 403, { error: 'Administrator access required.' });
+    if (req.method === 'GET' && path === '/api/v1/admin/users') {
+      const result = await pool.query(`SELECT u.id, u.username, u.is_admin, u.created_at,
+        (SELECT count(*) FROM contacts c WHERE c.user_id=u.id) AS contact_count,
+        (SELECT count(*) FROM messages m WHERE m.sender_id=u.id OR m.recipient_id=u.id) AS message_count
+        FROM users u ORDER BY u.created_at`);
+      return json(res, 200, { users: result.rows.map((x) => ({ id: x.id, username: x.username, isAdmin: x.is_admin, createdAt: x.created_at, contacts: Number(x.contact_count), messages: Number(x.message_count) })) });
+    }
+    const target = /^\/api\/v1\/admin\/users\/([a-z0-9_]{3,24})$/.exec(path);
+    const flag = /^\/api\/v1\/admin\/users\/([a-z0-9_]{3,24})\/admin$/.exec(path);
+    if (target && req.method === 'DELETE') {
+      if (target[1] === user.username) return json(res, 400, { error: 'You cannot delete your own account.' });
+      const deleted = await pool.query('DELETE FROM users WHERE username=$1 RETURNING username', [target[1]]);
+      if (!deleted.rowCount) return json(res, 404, { error: 'Account not found.' });
+      return json(res, 200, { deleted: deleted.rows[0].username });
+    }
+    if (flag && req.method === 'POST') {
+      const body = await readBody(req);
+      if (typeof body.isAdmin !== 'boolean') return json(res, 400, { error: 'isAdmin must be true or false.' });
+      if (flag[1] === user.username && !body.isAdmin) return json(res, 400, { error: 'You cannot remove your own administrator access.' });
+      const updated = await pool.query('UPDATE users SET is_admin=$2 WHERE username=$1 RETURNING username, is_admin', [flag[1], body.isAdmin]);
+      if (!updated.rowCount) return json(res, 404, { error: 'Account not found.' });
+      return json(res, 200, { user: { username: updated.rows[0].username, isAdmin: updated.rows[0].is_admin } });
+    }
+    return json(res, 404, { error: 'Not found.' });
+  }
 
   if (req.method === 'GET' && path === '/api/v1/contacts') {
     const result = await pool.query('SELECT u.id, u.username, u.public_key, c.created_at FROM contacts c JOIN users u ON u.id=c.contact_id WHERE c.user_id=$1 ORDER BY u.username', [user.id]);
@@ -212,6 +240,7 @@ async function start() {
     password_hash BYTEA NOT NULL,
     public_key TEXT NOT NULL,
     wrapped_private_key JSONB NOT NULL,
+    is_admin BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
   CREATE TABLE IF NOT EXISTS contacts (
@@ -229,7 +258,8 @@ async function start() {
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CHECK(sender_id <> recipient_id)
   );
-  CREATE INDEX IF NOT EXISTS messages_pair_created ON messages(sender_id, recipient_id, created_at);`);
+  CREATE INDEX IF NOT EXISTS messages_pair_created ON messages(sender_id, recipient_id, created_at);
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false;`);
   server.on('request', (req, res) => {
     route(req, res).catch((error) => {
       if (res.headersSent || res.destroyed) return;

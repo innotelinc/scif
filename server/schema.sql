@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash BYTEA NOT NULL,
   public_key TEXT NOT NULL,
   wrapped_private_key JSONB NOT NULL,
+  is_admin BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS contacts (

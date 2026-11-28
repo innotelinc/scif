@@ -8,6 +8,7 @@
     "server": "node server/index.mjs",
     "build": "tsc --noEmit && vite build",
     "deploy": "bash deploy.sh",
+    "e2e": "node scripts/e2e-messaging.mjs",
     "check": "tsc --noEmit",
     "cap:sync": "cap sync",
     "cap:ios": "cap open ios",
