@@ -71,12 +71,15 @@ number, which keeps builds rising without anyone editing the Xcode project.
 | `IOS_DIST_P12` | the Apple Distribution `.p12`, base64-encoded |
 | `IOS_DIST_P12_PASSWORD` | that `.p12`'s password |
 
-The last two are what make the build sign at all. The archive is signed with the
-imported identity rather than one Xcode would create: a fresh runner has no
-private key for an existing certificate, so creating one per run fills the
-account's ten-certificate cap and the next build is refused with *Choose a
-certificate to revoke*. After the export, the job reads the bundle id, version
-and build back out of the finished `.ipa` and refuses to upload a mismatch.
+The last two are optional. With `IOS_DIST_P12` and `IOS_DIST_P12_PASSWORD` set,
+the archive is signed with that imported identity and the export re-signs with
+it; without them the run still builds, archiving unsigned and letting the export
+create an identity — the path that can fill the account's ten-certificate cap,
+where a later build is refused with *Choose a certificate to revoke*. The log, a
+notice and the job summary each state which path ran (`signing path: imported`
+or `automatic`), so a green run does not hide it. After the export, the job
+reads the bundle id, version and build back out of the finished `.ipa` and
+refuses to upload a mismatch.
 Export compliance is answered in the binary
 (`ITSAppUsesNonExemptEncryption=false` — the client uses the platform's Web
 Crypto, standard algorithms only), so a build does not sit as Missing Compliance
@@ -84,7 +87,8 @@ in TestFlight.
 
 **No build has been produced from this workflow yet.** `VITE_API_BASE_URL` is
 still `https://api.example.com/api/v1`, so every run so far has been the skip
-gate, and `IOS_DIST_P12` / `IOS_DIST_P12_PASSWORD` are not set: nothing has been
-archived or uploaded. Test the backend from an actual mobile network before
+gate, and `IOS_DIST_P12` / `IOS_DIST_P12_PASSWORD` are not set, so the first
+real run will take the `automatic` signing path: nothing has been archived or
+uploaded. Test the backend from an actual mobile network before
 distributing; HTTPS, allowed origins, account creation, and two-device
 encryption tests must pass first.

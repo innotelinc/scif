@@ -9,14 +9,16 @@ name: Build SCIF Mobile for TestFlight
 #   ASC_ISSUER_ID           App Store Connect issuer id
 #   ASC_PRIVATE_KEY_BASE64  AuthKey_<KEY_ID>.p8, raw PEM or base64 of it
 #   IOS_TEAM_ID             10-character team id
-#   IOS_DIST_P12            the Apple Distribution .p12, base64-encoded
-#   IOS_DIST_P12_PASSWORD   that .p12's password
+#   IOS_DIST_P12            (optional) the Apple Distribution .p12, base64-encoded
+#   IOS_DIST_P12_PASSWORD   (optional) that .p12's password
 #
-# The identity is imported rather than created: a fresh runner has no private
-# key for an existing certificate, so letting Xcode create one per run fills the
+# The distribution identity is preferred: a fresh runner has no private key for
+# an existing certificate, so letting Xcode create one per run fills the
 # account's ten-certificate cap and the next build is refused with "Choose a
-# certificate to revoke". The archive and the export then sign with the same
-# certificate, which is why the archive is no longer built unsigned.
+# certificate to revoke". Without those two secrets the run still builds — it
+# archives unsigned and lets the export create the identity, which is what the
+# repository did before the certificate existed. The log and the job summary say
+# which path the run took.
 
 on:
   workflow_dispatch:
@@ -124,7 +126,31 @@ jobs:
           fi
           echo 'App Store Connect private key format verified.'
 
+      # Two signing paths, chosen by the secrets this repository has. Imported
+      # signs the archive itself and re-signs the export with the same identity;
+      # automatic archives unsigned and lets the export create one, so the build
+      # works with only the ASC secrets. Which one ran is said in the log, in the
+      # notice and in the job summary, because the difference is invisible in a
+      # green run.
+      - name: Decide how to sign this build
+        id: signing
+        env:
+          IOS_DIST_P12: ${{ secrets.IOS_DIST_P12 }}
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+        run: |
+          if [ -n "$IOS_DIST_P12" ] && [ -n "$IOS_DIST_P12_PASSWORD" ]; then
+            style=imported
+            line="Signing path: imported — the archive and the export sign with the Apple Distribution certificate in IOS_DIST_P12."
+          else
+            style=automatic
+            line="Signing path: automatic — IOS_DIST_P12 is not set, so the archive is unsigned and the export creates the distribution identity. Add IOS_DIST_P12 and IOS_DIST_P12_PASSWORD to stop that, or the account's ten-certificate cap can refuse a later build."
+          fi
+          echo "style=$style" >> "$GITHUB_OUTPUT"
+          echo "::notice::$line"
+          echo "**$line**" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Import the distribution certificate
+        if: steps.signing.outputs.style == 'imported'
         env:
           IOS_DIST_P12: ${{ secrets.IOS_DIST_P12 }}
           IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
@@ -178,6 +204,7 @@ jobs:
           IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
           IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'us.innotel.scif' }}
           IOS_MARKETING_VERSION: ${{ inputs.marketing_version || '1.0' }}
+          SIGNING_STYLE: ${{ steps.signing.outputs.style }}
         run: |
           test -n "$ASC_ISSUER_ID" || { echo 'Missing ASC_ISSUER_ID'; exit 1; }
           test -n "$IOS_TEAM_ID" || { echo 'Missing IOS_TEAM_ID'; exit 1; }
@@ -187,6 +214,13 @@ jobs:
             *) echo "IOS_BUNDLE_ID must be a reverse-DNS bundle id such as us.innotel.scif, got: $IOS_BUNDLE_ID"; exit 1 ;;
           esac
           echo "Archiving for $IOS_BUNDLE_ID (team $IOS_TEAM_ID), version $IOS_MARKETING_VERSION ($GITHUB_RUN_NUMBER)."
+          echo "signing path: $SIGNING_STYLE"
+          SIGNING_ARGS=()
+          if [ "$SIGNING_STYLE" = "imported" ]; then
+            SIGNING_ARGS+=("CODE_SIGN_STYLE=Automatic" "CODE_SIGN_IDENTITY=Apple Distribution")
+          else
+            SIGNING_ARGS+=("CODE_SIGNING_ALLOWED=NO" "CODE_SIGNING_REQUIRED=NO")
+          fi
           xcodebuild \
             -workspace ios/App/App.xcworkspace \
             -scheme App \
@@ -202,8 +236,7 @@ jobs:
             PRODUCT_BUNDLE_IDENTIFIER="$IOS_BUNDLE_ID" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             MARKETING_VERSION="$IOS_MARKETING_VERSION" \
-            CODE_SIGN_STYLE=Automatic \
-            CODE_SIGN_IDENTITY="Apple Distribution" \
+            "${SIGNING_ARGS[@]}" \
             archive
           # Read the identity, version and build back out of the archive: the build
           # settings above decide where this ends up, and an archive that disagrees
