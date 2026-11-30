@@ -101,6 +101,32 @@ jobs:
       - name: Install iOS CocoaPods dependencies
         run: pod install --project-directory=ios/App
 
+      # PRODUCT_BUNDLE_IDENTIFIER on the xcodebuild command line is a global
+      # override: it rewrote every target it built, so Capacitor.framework,
+      # Cordova.framework and CapacitorPushNotifications.framework all ended up
+      # claiming the app's identifier. The archive carried four bundles with
+      # us.innotel.privacy inside it, and App Store Connect refused the upload
+      # with 90685 "CFBundleIdentifier Collision ... under the iOS application
+      # 'App.app'" — a packaging fault, not a duplicate record. The identifier
+      # belongs on the App target; the pods keep their own.
+      - name: Stamp the bundle id on the App target
+        env:
+          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'us.innotel.privacy' }}
+        run: |
+          set -euo pipefail
+          gem install xcodeproj --no-document
+          IOS_BUNDLE_ID="$IOS_BUNDLE_ID" ruby -e '
+            require "xcodeproj"
+            id = ENV.fetch("IOS_BUNDLE_ID")
+            project = Xcodeproj::Project.open("ios/App/App.xcodeproj")
+            target = project.targets.find { |t| t.name == "App" } or abort("no App target in ios/App/App.xcodeproj")
+            target.build_configurations.each { |c| c.build_settings["PRODUCT_BUNDLE_IDENTIFIER"] = id }
+            project.save
+            configs = target.build_configurations.map(&:name).join("/")
+            puts "App target (#{configs}) identifier: #{id}"
+            abort("the App target did not take #{id}") unless target.build_configurations.all? { |c| c.build_settings["PRODUCT_BUNDLE_IDENTIFIER"] == id }
+          '
+
       - name: Install App Store Connect signing key
         env:
           ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
@@ -223,6 +249,11 @@ jobs:
           else
             SIGNING_ARGS+=("CODE_SIGNING_ALLOWED=NO" "CODE_SIGNING_REQUIRED=NO")
           fi
+          # NOTE: PRODUCT_BUNDLE_IDENTIFIER is deliberately absent here — on the
+          # command line it is applied to every target, frameworks included, which
+          # is what produced 90685. The App target carries it (see "Stamp the
+          # bundle id" above); the pod frameworks keep theirs.
+          #
           # Capacitor's template ships a 14.0 floor; App Store Connect warns on it
           # (90068) and will refuse such a build from April 2027, so the floor is
           # raised here rather than in a generated project nobody keeps.
@@ -238,7 +269,6 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
-            PRODUCT_BUNDLE_IDENTIFIER="$IOS_BUNDLE_ID" \
             IPHONEOS_DEPLOYMENT_TARGET="$IOS_MIN_VERSION" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             MARKETING_VERSION="$IOS_MARKETING_VERSION" \
@@ -256,6 +286,19 @@ jobs:
             exit 1
           fi
           echo "Archive carries $archived."
+          # Only App.app may claim the app's identifier. A pod framework that
+          # inherits it is what 90685 reports, and the upload fails at the very
+          # end of the run; catching it here costs a second.
+          APP_DIR="$RUNNER_TEMP/SCIF.xcarchive/Products/Applications/App.app"
+          shopt -s nullglob
+          for plist in "$APP_DIR"/Frameworks/*/Info.plist; do
+            fid=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null || true)
+            echo "framework $(basename "$(dirname "$plist")") = $fid"
+            if [ "$fid" = "$IOS_BUNDLE_ID" ]; then
+              echo "::error::$(basename "$(dirname "$plist")") claims $fid, the app's identifier — App Store Connect rejects that as 90685"
+              exit 1
+            fi
+          done
 
       - name: Export App Store IPA
         env:
