@@ -48,4 +48,43 @@ Registration wraps the ECDH private key locally with a key derived from the user
 
 ## TestFlight
 
-GitHub Actions builds and uploads the iOS app on pushes to `main`. Set `VITE_API_BASE_URL` as a GitHub Actions **variable** to the public HTTPS API URL, such as `https://api.example.com/api/v1`, so it is embedded into the iOS client at build time. Signing secrets are `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY_BASE64`, and `IOS_TEAM_ID`. Test the backend from an actual mobile network before distributing; HTTPS, allowed origins, account creation, and two-device encryption tests must pass first.
+GitHub Actions builds and uploads the iOS app on pushes to `main`, or on demand
+from **Actions → Build SCIF Mobile for TestFlight → Run workflow**. The run is
+skipped — green, with a notice — while the `VITE_API_BASE_URL` repository
+**variable** is unset or still the documentation example, so an unconfigured
+repository never uploads anything. Set it to the public HTTPS API URL (for
+example `https://api.scif.innotel.tech/api/v1`); it is compiled into the client
+at build time, so a build made for one API cannot be pointed at another
+afterwards.
+
+The optional `marketing_version` input is `CFBundleShortVersionString` (default
+`1.0`). App Store Connect refuses a second build under a version already in
+review, so bump it between submissions. The build number is the workflow run
+number, which keeps builds rising without anyone editing the Xcode project.
+
+| Secret | Value |
+| --- | --- |
+| `ASC_KEY_ID` | App Store Connect API key id |
+| `ASC_ISSUER_ID` | App Store Connect issuer id |
+| `ASC_PRIVATE_KEY_BASE64` | `AuthKey_<KEY_ID>.p8`, raw PEM or base64 of it |
+| `IOS_TEAM_ID` | the ten-character team id |
+| `IOS_DIST_P12` | the Apple Distribution `.p12`, base64-encoded |
+| `IOS_DIST_P12_PASSWORD` | that `.p12`'s password |
+
+The last two are what make the build sign at all. The archive is signed with the
+imported identity rather than one Xcode would create: a fresh runner has no
+private key for an existing certificate, so creating one per run fills the
+account's ten-certificate cap and the next build is refused with *Choose a
+certificate to revoke*. After the export, the job reads the bundle id, version
+and build back out of the finished `.ipa` and refuses to upload a mismatch.
+Export compliance is answered in the binary
+(`ITSAppUsesNonExemptEncryption=false` — the client uses the platform's Web
+Crypto, standard algorithms only), so a build does not sit as Missing Compliance
+in TestFlight.
+
+**No build has been produced from this workflow yet.** `VITE_API_BASE_URL` is
+still `https://api.example.com/api/v1`, so every run so far has been the skip
+gate, and `IOS_DIST_P12` / `IOS_DIST_P12_PASSWORD` are not set: nothing has been
+archived or uploaded. Test the backend from an actual mobile network before
+distributing; HTTPS, allowed origins, account creation, and two-device
+encryption tests must pass first.
