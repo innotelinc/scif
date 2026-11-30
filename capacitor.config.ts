@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.scif.privatecomms',
-  appName: 'SCIF Mobile',
+  appName: 'INNOTEL PRIVACY',
   webDir: 'dist',
   plugins: {
     PushNotifications: {

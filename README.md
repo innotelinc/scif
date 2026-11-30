@@ -1,6 +1,6 @@
-# SCIF Mobile
+# INNOTEL PRIVACY
 
-SCIF Mobile now includes one working service slice: accounts, contact lookup, and direct text messages encrypted in the app before they reach the API. The server stores message ciphertext envelopes, public keys, account metadata, and password verifiers. It cannot recover accounts when the user loses their passphrase. The client encrypts each message to both participants using Web Crypto ECDH P-256, HKDF-SHA-256, and AES-256-GCM.
+INNOTEL PRIVACY now includes one working service slice: accounts, contact lookup, and direct text messages encrypted in the app before they reach the API. The server stores message ciphertext envelopes, public keys, account metadata, and password verifiers. It cannot recover accounts when the user loses their passphrase. The client encrypts each message to both participants using Web Crypto ECDH P-256, HKDF-SHA-256, and AES-256-GCM.
 
 This implementation is an early, **not independently audited** prototype. It is not appropriate for classified, emergency, or high-risk communications. It is not Signal protocol: no Double Ratchet, forward secrecy, post-compromise security, multi-device key management, audited recovery, group messaging, attachments, or reliable push delivery. Contact-key verification is first-use pinning in browser local storage; verify fingerprints with the peer through a separate trusted channel. Do not assume first contact identity until verified.
 
@@ -49,7 +49,7 @@ Registration wraps the ECDH private key locally with a key derived from the user
 ## TestFlight
 
 GitHub Actions builds and uploads the iOS app on pushes to `main`, or on demand
-from **Actions → Build SCIF Mobile for TestFlight → Run workflow**. The run is
+from **Actions → Build INNOTEL PRIVACY for TestFlight → Run workflow**. The run is
 skipped — green, with a notice — while the `VITE_API_BASE_URL` repository
 **variable** is unset or still the documentation example, so an unconfigured
 repository never uploads anything. Set it to the public HTTPS API URL (for
@@ -92,3 +92,22 @@ real run will take the `automatic` signing path: nothing has been archived or
 uploaded. Test the backend from an actual mobile network before
 distributing; HTTPS, allowed origins, account creation, and two-device
 encryption tests must pass first.
+
+## Bundle ids: `us.innotel.scif` belongs to telno
+
+`innotelinc/telno` owns `us.innotel.scif`. Its `native/` shell and
+`.github/workflows/ios.yml` are what ship to that app record, and it is the only
+pipeline that has built it (run 46341176704, 2026-11-30, `signing path:
+automatic`). An upload from this repository to that bundle id would replace
+telno's build under the same version in the same TestFlight listing.
+
+This repository builds **INNOTEL PRIVACY**: bundle id `us.innotel.privacy`, with
+its own app record in App Store Connect. The default lives in `testflight.yml`
+(`IOS_BUNDLE_ID` falls back to `us.innotel.privacy`), so a run is correct even
+with no repository variable set; an `IOS_BUNDLE_ID` variable overrides it and
+must not be pointed back at `us.innotel.scif`. The archive and the exported
+`.ipa` are both checked against it, and the job refuses to upload a mismatch.
+
+`capacitor.config.ts` still carries `appId: com.scif.privatecomms`, the original
+prototype identifier. It only seeds the generated Xcode project; the archive
+overrides it with `PRODUCT_BUNDLE_IDENTIFIER`.

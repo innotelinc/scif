@@ -1,4 +1,4 @@
-name: Build SCIF Mobile for TestFlight
+name: Build INNOTEL PRIVACY for TestFlight
 
 # TestFlight needs macOS and Xcode, and this repository has neither. The
 # workflow builds the Capacitor app, signs it with the Apple Distribution
@@ -189,20 +189,20 @@ jobs:
             || /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PLIST"
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST"
 
-      # Which App Store Connect record this build belongs to. Capacitor stamps
-      # appId from capacitor.config.ts into the generated project, which is the
-      # other SCIF record ("SCIF Mobile", com.scif.privatecomms), so the identity
-      # is stated here and handed to xcodebuild instead: the archive and
-      # everything exported from it are us.innotel.scif ("SCIF Privacy") unless
-      # the IOS_BUNDLE_ID repository variable says otherwise. The fallback is
-      # what makes that true even while no variable exists, so the two records
-      # cannot be swapped by forgetting to configure one.
+      # Which App Store Connect record this build belongs to. us.innotel.scif is
+      # telno's — innotelinc/telno's native/ shell and ios.yml ship that app — so
+      # this repository must not upload to it. Capacitor stamps appId from
+      # capacitor.config.ts into the generated project, a third id, so the identity
+      # is stated here and handed to xcodebuild instead: the archive and everything
+      # exported from it are us.innotel.privacy ("INNOTEL PRIVACY") unless the
+      # IOS_BUNDLE_ID repository variable says otherwise. The fallback holds even
+      # with no variable set, so no record can be swapped by forgetting to set one.
       - name: Archive signed iOS app
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
-          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'us.innotel.scif' }}
+          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'us.innotel.privacy' }}
           IOS_MARKETING_VERSION: ${{ inputs.marketing_version || '1.0' }}
           SIGNING_STYLE: ${{ steps.signing.outputs.style }}
         run: |
@@ -211,7 +211,7 @@ jobs:
           case "$IOS_BUNDLE_ID" in
             *example*|*invalid*) echo "IOS_BUNDLE_ID is a placeholder, not a bundle id: $IOS_BUNDLE_ID"; exit 1 ;;
             *.*.*) ;;
-            *) echo "IOS_BUNDLE_ID must be a reverse-DNS bundle id such as us.innotel.scif, got: $IOS_BUNDLE_ID"; exit 1 ;;
+            *) echo "IOS_BUNDLE_ID must be a reverse-DNS bundle id such as us.innotel.privacy, got: $IOS_BUNDLE_ID"; exit 1 ;;
           esac
           echo "Archiving for $IOS_BUNDLE_ID (team $IOS_TEAM_ID), version $IOS_MARKETING_VERSION ($GITHUB_RUN_NUMBER)."
           echo "signing path: $SIGNING_STYLE"
@@ -256,7 +256,7 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
-          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'us.innotel.scif' }}
+          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'us.innotel.privacy' }}
           IOS_MARKETING_VERSION: ${{ inputs.marketing_version || '1.0' }}
         run: |
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
