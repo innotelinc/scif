@@ -21,17 +21,15 @@ name: Build INNOTEL PRIVACY for TestFlight
 # which path the run took.
 
 on:
+  # A dispatch is the only trigger on purpose: every run that gets past the gate
+  # uploads to TestFlight, so a push-triggered run would ship a build for a docs
+  # commit. Releasing is a decision, not a side effect of merging.
   workflow_dispatch:
     inputs:
       marketing_version:
         description: CFBundleShortVersionString for this build — App Store Connect will not take a second build under a version already in review
         type: string
         default: '1.0'
-  push:
-    branches: [main]
-    paths:
-      - '**'
-      - '.github/workflows/testflight.yml'
 
 permissions:
   contents: read

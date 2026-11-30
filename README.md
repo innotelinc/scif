@@ -48,8 +48,10 @@ Registration wraps the ECDH private key locally with a key derived from the user
 
 ## TestFlight
 
-GitHub Actions builds and uploads the iOS app on pushes to `main`, or on demand
-from **Actions → Build INNOTEL PRIVACY for TestFlight → Run workflow**. The run is
+GitHub Actions builds and uploads the iOS app only when you dispatch it
+from **Actions → Build INNOTEL PRIVACY for TestFlight → Run workflow**; a push
+never triggers it, because every run that gets past the gate uploads, and a docs
+commit must not ship a build. The run is
 skipped — green, with a notice — while the `VITE_API_BASE_URL` repository
 **variable** is unset or still the documentation example, so an unconfigured
 repository never uploads anything. Set it to the public HTTPS API URL (for
